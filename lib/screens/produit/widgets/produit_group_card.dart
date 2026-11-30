@@ -134,7 +134,7 @@ class _ProduitGroupCardState extends State<ProduitGroupCard> {
 
   /// Capacités triées numériquement (16 Go < 128 Go), comme le `uksort` web.
   List<MapEntry<String, double>> _capacitesTriees(ProduitGroup group) {
-    int n(String s) => int.tryParse(RegExp(r'\d+').firstMatch(s)?.group(0) ?? '') ?? 0;
+    int n(String s) => ProduitFamille.capaciteEnGo(s);
     final list = group.stockByCapacity.entries.toList();
     list.sort((a, b) {
       final c = n(a.key).compareTo(n(b.key));

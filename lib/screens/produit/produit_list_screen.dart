@@ -16,6 +16,7 @@ import '../echange/echange_simulation_screen.dart';
 import '../vente/cart_screen.dart';
 import 'produit_form_screen.dart';
 import 'widgets/achat_confirme_widgets.dart';
+import 'widgets/produit_famille_header.dart';
 import 'widgets/produit_filter_bar.dart';
 import 'widgets/produit_group_card.dart';
 import 'widgets/stat_bar.dart';
@@ -36,6 +37,11 @@ class ProduitListScreen extends StatefulWidget {
 
 class _ProduitListScreenState extends State<ProduitListScreen> {
   final _searchController = TextEditingController();
+  // Arborescence par famille : familles ouvertes / refermées à la main
+  // (une recherche ou un filtre qui ne renvoie que peu d'articles ouvre les
+  // familles d'office, sauf celles refermées explicitement).
+  final Set<String> _famillesOuvertes = {};
+  final Set<String> _famillesFermees = {};
   Timer? _debounce;
 
   ProduitFilters _filters = ProduitFilters.empty();
@@ -545,6 +551,47 @@ class _ProduitListScreenState extends State<ProduitListScreen> {
   Widget build(BuildContext context) {
     final isAchatConfirmeVue = _vue == ProduitVue.achatConfirme;
     final groups = isAchatConfirmeVue ? const <ProduitGroup>[] : ProduitGroup.groupBy(_produits);
+    final familles = ProduitFamille.groupBy(groups);
+    final stockGlobal = familles.fold(0.0, (s, f) => s + f.totalStock);
+    final ouvertureAuto = familles.length == 1 || groups.length <= 6 || _searchController.text.trim().isNotEmpty;
+    bool estOuverte(ProduitFamille f) =>
+        ouvertureAuto ? !_famillesFermees.contains(f.nom) : _famillesOuvertes.contains(f.nom);
+    // Liste à plat pour le SliverList : entête de famille puis, si elle est
+    // ouverte, ses désignations (cartes habituelles).
+    final entrees = <Object>[];
+    for (final f in familles) {
+      entrees.add(f);
+      if (estOuverte(f)) {
+        for (var i = 0; i < f.groups.length; i++) {
+          entrees.add(_GroupeDeFamille(f, f.groups[i], dernier: i == f.groups.length - 1));
+        }
+      }
+    }
+    void basculerFamille(ProduitFamille f) {
+      setState(() {
+        if (estOuverte(f)) {
+          _famillesOuvertes.remove(f.nom);
+          _famillesFermees.add(f.nom);
+        } else {
+          _famillesOuvertes.add(f.nom);
+          _famillesFermees.remove(f.nom);
+        }
+      });
+    }
+    final toutesOuvertes = familles.isNotEmpty && familles.every(estOuverte);
+    void basculerToutes() {
+      setState(() {
+        for (final f in familles) {
+          if (toutesOuvertes) {
+            _famillesOuvertes.remove(f.nom);
+            _famillesFermees.add(f.nom);
+          } else {
+            _famillesOuvertes.add(f.nom);
+            _famillesFermees.remove(f.nom);
+          }
+        }
+      });
+    }
     final valeurVente = _produits.fold(0.0, (sum, p) => sum + (p.totalStock * p.prixUnitaire));
     final valeurAchat = _produits.fold(0.0, (sum, p) => sum + (p.totalStock * p.prixAchats));
     // Comptes hors patron/gérant/magasinier : n'affichent que prix de vente,
@@ -814,11 +861,61 @@ class _ProduitListScreenState extends State<ProduitListScreen> {
                   hasScrollBody: false,
                   child: _EmptyState(),
                 )
-              else
+              else ...[
+                SliverToBoxAdapter(
+                  child: _FamillesBarre(
+                    nbFamilles: familles.length,
+                    toutesOuvertes: toutesOuvertes,
+                    onBasculer: basculerToutes,
+                  ),
+                ),
                 SliverList.builder(
-                  itemCount: groups.length,
-                  itemBuilder: (context, i) => ProduitGroupCard(
-                    group: groups[i],
+                  itemCount: entrees.length,
+                  itemBuilder: (context, i) {
+                    final e = entrees[i];
+                    if (e is ProduitFamille) {
+                      return ProduitFamilleHeader(
+                        famille: e,
+                        ouverte: estOuverte(e),
+                        onTap: () => basculerFamille(e),
+                        stockGlobal: stockGlobal,
+                        baseUrl: _baseUrl,
+                        imagesParDesignation: _imagesParDesignation,
+                        restrictedInfo: restrictedInfo,
+                        hidePrixAchat: hidePrixAchat,
+                      );
+                    }
+                    final g = e as _GroupeDeFamille;
+                    final couleur = familleCouleur(g.famille.nom);
+                    return Padding(
+                      padding: EdgeInsets.only(bottom: g.dernier ? 10 : 0),
+                      child: Stack(
+                        children: [
+                          // Fil de l'arborescence (couleur de la famille).
+                          Positioned(
+                            left: 22,
+                            top: 0,
+                            bottom: g.dernier ? 22 : 0,
+                            child: Container(
+                              width: 2,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(2),
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [couleur.withValues(alpha: 0.45), couleur.withValues(alpha: g.dernier ? 0.05 : 0.3)],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 14),
+                            child: ProduitGroupCard(
+                    // Clé stable : l'état (déplié, filtre capacité) reste
+                    // attaché à la bonne désignation quand on ouvre/ferme
+                    // une famille (les positions dans la liste changent).
+                    key: ValueKey('grp-${g.famille.nom}-${g.groupe.designation}'),
+                    group: g.groupe,
                     baseUrl: _baseUrl,
                     imagesParDesignation: _imagesParDesignation,
                     showValiderAction: _vue == ProduitVue.attente,
@@ -841,12 +938,74 @@ class _ProduitListScreenState extends State<ProduitListScreen> {
                     onEntrerEnStockAchat: _readOnly ? null : _entrerEnStockAchat,
                     onConfirmerAchat: _readOnly ? null : _confirmerAchat,
                     onMettreEnAchat: _readOnly ? null : _mettreEnAchatDepuisAttente,
-                  ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
+              ],
               const SliverToBoxAdapter(child: SizedBox(height: 90)),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Désignation affichée sous sa famille dans l'arborescence.
+class _GroupeDeFamille {
+  _GroupeDeFamille(this.famille, this.groupe, {this.dernier = false});
+  final ProduitFamille famille;
+  final ProduitGroup groupe;
+  final bool dernier;
+}
+
+/// Barre au-dessus de l'arborescence : nombre de familles + tout déplier /
+/// tout replier.
+class _FamillesBarre extends StatelessWidget {
+  const _FamillesBarre({required this.nbFamilles, required this.toutesOuvertes, required this.onBasculer});
+  final int nbFamilles;
+  final bool toutesOuvertes;
+  final VoidCallback onBasculer;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 8, 16, 4),
+      child: Row(
+        children: [
+          const Icon(Icons.account_tree_rounded, size: 15, color: AppColors.accentLight),
+          const SizedBox(width: 7),
+          Text("FAMILLES D'ARTICLES",
+              style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 1.2, color: AppColors.textSecondary)),
+          const SizedBox(width: 7),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(color: AppColors.accentGlow, borderRadius: BorderRadius.circular(20)),
+            child: Text('$nbFamilles', style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.accentLight)),
+          ),
+          const Spacer(),
+          InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: onBasculer,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(20)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(toutesOuvertes ? Icons.unfold_less_rounded : Icons.unfold_more_rounded, size: 14, color: AppColors.textSecondary),
+                  const SizedBox(width: 4),
+                  Text(toutesOuvertes ? 'Tout replier' : 'Tout déplier',
+                      style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary)),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

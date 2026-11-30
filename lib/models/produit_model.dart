@@ -241,6 +241,19 @@ class ProduitGroup {
     return n.isEmpty ? 'Sans fournisseur' : n;
   }
 
+  /// Famille (sous_type_produit) du groupe : la plus fréquente parmi ses
+  /// unités, comme `$famCountByDesig` dans tabproduit2.php côté web.
+  String get famille {
+    final count = <String, int>{};
+    for (final p in items) {
+      final f = (p.nomSousType ?? '').trim();
+      final k = f.isEmpty ? ProduitFamille.sansFamille : f;
+      count[k] = (count[k] ?? 0) + 1;
+    }
+    if (count.isEmpty) return ProduitFamille.sansFamille;
+    return count.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  }
+
   static List<ProduitGroup> groupBy(List<ProduitModel> produits) {
     final map = <String, List<ProduitModel>>{};
     for (final p in produits) {
@@ -285,5 +298,77 @@ class ProduitGroup {
       if (cmp != 0) return cmp;
     }
     return ra.length.compareTo(rb.length);
+  }
+}
+
+/// Premier niveau de l'arborescence de "Gestion d'article" : une famille
+/// (sous_type_produit) et ses désignations — même principe que
+/// l'arborescence par famille de Produit/lst côté web (tabproduit2.php).
+class ProduitFamille {
+  ProduitFamille({required this.nom, required this.groups});
+
+  static const sansFamille = 'Sans famille';
+
+  /// Valeur d'une capacité en Go pour le tri ("1To" = 1024 Go, après
+  /// "512Go") ; le premier nombre sinon (ex. "12/256Go" -> 12).
+  static int capaciteEnGo(String s) {
+    final m = RegExp(r'(\d+)\s*(to|tb)\b', caseSensitive: false).firstMatch(s);
+    if (m != null) return (int.tryParse(m.group(1)!) ?? 0) * 1024;
+    return int.tryParse(RegExp(r'\d+').firstMatch(s)?.group(0) ?? '') ?? 0;
+  }
+
+  final String nom;
+  final List<ProduitGroup> groups;
+
+  double get totalStock => groups.fold(0.0, (s, g) => s + g.totalStock);
+  double get totalAchat => groups.fold(0.0, (s, g) => s + g.totalAchat);
+  double get totalRevient => groups.fold(0.0, (s, g) => s + g.totalRevient);
+  int get nbUnites => groups.fold(0, (s, g) => s + g.items.length);
+  int get nbReparation => groups.fold(0, (s, g) => s + g.items.where((p) => p.isReparationProduits).length);
+
+  /// Stock par capacité sur toute la famille, trié numériquement.
+  List<MapEntry<String, double>> get capacites {
+    final map = <String, double>{};
+    for (final g in groups) {
+      g.stockByCapacity.forEach((k, v) => map[k] = (map[k] ?? 0) + v);
+    }
+    int n(String s) => ProduitFamille.capaciteEnGo(s);
+    final list = map.entries.toList()
+      ..sort((a, b) {
+        final c = n(a.key).compareTo(n(b.key));
+        return c != 0 ? c : a.key.compareTo(b.key);
+      });
+    return list;
+  }
+
+  /// Nom sans symbole de tête (ex. logo Apple devant "Watch"), pour le tri
+  /// et les initiales.
+  static String _nomNu(String s) => s.replaceFirst(RegExp(r'^[^\p{L}\p{N}]+', unicode: true), '');
+
+  String get initiales {
+    final mots = _nomNu(nom).trim().split(RegExp(r'\s+'));
+    final buf = StringBuffer();
+    for (final m in mots) {
+      final c = RegExp(r'[\p{L}\p{N}]', unicode: true).firstMatch(m)?.group(0);
+      if (c != null) buf.write(c.toUpperCase());
+      if (buf.length >= 2) break;
+    }
+    return buf.isEmpty ? '?' : buf.toString();
+  }
+
+  /// Regroupe des désignations par famille ; ordre des désignations
+  /// conservé, familles par ordre alphabétique, "Sans famille" en dernier.
+  static List<ProduitFamille> groupBy(List<ProduitGroup> groups) {
+    final map = <String, List<ProduitGroup>>{};
+    for (final g in groups) {
+      map.putIfAbsent(g.famille, () => []).add(g);
+    }
+    final list = map.entries.map((e) => ProduitFamille(nom: e.key, groups: e.value)).toList();
+    list.sort((a, b) {
+      if (a.nom == sansFamille) return 1;
+      if (b.nom == sansFamille) return -1;
+      return _nomNu(a.nom).toLowerCase().compareTo(_nomNu(b.nom).toLowerCase());
+    });
+    return list;
   }
 }
