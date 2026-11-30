@@ -5,6 +5,7 @@ import '../core/api_client.dart';
 import '../models/payment_split.dart';
 import '../models/receipt_line.dart';
 import '../widgets/print_choice_sheet.dart';
+import '../widgets/printer_picker_sheet.dart';
 import 'pdf_ticket_builder.dart';
 import 'printer_service.dart';
 import 'ticket_builder.dart';
@@ -64,8 +65,16 @@ class ReceiptPrintService {
     // thermique" est toujours proposée (au tap, message vers Paramètres).
     if (!context.mounted) return '';
 
-    final choice = await showPrintChoiceSheet(context, hasTicket: hasTicket, hasA4: hasA4);
+    final choice = await showPrintChoiceSheet(context, hasTicket: hasTicket, hasA4: hasA4, ticketLabel: hasTicket ? ticketCfg!.label : null);
     if (choice == null || choice == 'none') return '';
+
+    // Ticket demandé sans imprimante : on propose d'en choisir une tout de
+    // suite (au lieu d'un échec), puis on imprime.
+    if (choice == 'ticket' && !hasTicket) {
+      if (!context.mounted) return '';
+      final cfg = await showPrinterPicker(context, message: 'Aucune imprimante ticket choisie. Choisissez ou ajoutez une imprimante.');
+      if (cfg == null || !cfg.isConfigured) return '(Aucune imprimante ticket choisie.)';
+    }
 
     // La fermeture du bottom sheet (route pop) doit être totalement retombée
     // avant de déclencher une action native (intent de partage/impression

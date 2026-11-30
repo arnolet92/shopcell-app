@@ -3,10 +3,12 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/theme.dart';
+import '../../../models/printer_config.dart';
 import '../../../models/produit_model.dart';
 import '../../../services/printer_service.dart';
 import '../../../services/ticket_builder.dart';
 import '../../../widgets/gradient_button.dart';
+import '../../../widgets/printer_picker_sheet.dart';
 import '../../../widgets/produit_image.dart';
 
 String _fmtMoney(double v) {
@@ -284,20 +286,76 @@ class _PrintQrSection extends StatefulWidget {
 
 class _PrintQrSectionState extends State<_PrintQrSection> {
   bool _printing = false;
+  PrinterConfig? _imprimante;
+
+  @override
+  void initState() {
+    super.initState();
+    _chargerImprimante();
+  }
+
+  Future<void> _chargerImprimante() async {
+    final cfg = await PrinterService.instance.config;
+    if (mounted) setState(() => _imprimante = (cfg?.isConfigured ?? false) ? cfg : null);
+  }
+
+  Future<void> _changerImprimante({String? message}) async {
+    await showPrinterPicker(context, message: message);
+    await _chargerImprimante();
+  }
 
   Future<void> _print() async {
+    // Aucune imprimante : on propose d'en choisir une tout de suite au lieu
+    // d'un simple message.
+    if (_imprimante == null) {
+      await _changerImprimante(message: 'Aucune imprimante ticket choisie. Choisissez ou ajoutez une imprimante pour imprimer le QR code.');
+      if (_imprimante == null || !mounted) return;
+    }
     setState(() => _printing = true);
-    final bytes = await TicketBuilder.buildArticleQrLabel(widget.produit);
-    final result = await PrinterService.instance.printBytes(bytes);
+    PrintResult result;
+    try {
+      final bytes = await TicketBuilder.buildArticleQrLabel(widget.produit);
+      result = await PrinterService.instance.printBytes(bytes);
+    } catch (e) {
+      result = PrintResult(success: false, message: "Préparation de l'étiquette impossible : $e");
+    }
     if (!mounted) return;
     setState(() => _printing = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(result.success ? 'QR envoyé à l\'imprimante.' : (result.message ?? "Échec de l'impression."))),
+    if (result.success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('QR envoyé à ${_imprimante?.label ?? "l'imprimante"}.')),
+      );
+      return;
+    }
+    // Erreur affichée clairement, avec les actions utiles.
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.bgCard,
+        icon: const Icon(Icons.print_disabled_rounded, color: AppColors.red, size: 30),
+        title: const Text("Impression impossible", style: TextStyle(color: AppColors.textPrimary, fontSize: 16)),
+        content: Text(result.message ?? "Échec de l'impression.", style: const TextStyle(color: AppColors.textSecondary, height: 1.4)),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop('fermer'), child: const Text('Fermer')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop('changer'), child: const Text("Changer d'imprimante")),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('reessayer'),
+            child: const Text('Réessayer', style: TextStyle(color: AppColors.green, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
     );
+    if (!mounted) return;
+    if (action == 'reessayer') {
+      await _print();
+    } else if (action == 'changer') {
+      await _changerImprimante();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final imp = _imprimante;
     return Column(
       children: [
         Container(
@@ -313,11 +371,40 @@ class _PrintQrSectionState extends State<_PrintQrSection> {
             icon: _printing
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accentLight))
                 : const Icon(Icons.print_rounded, size: 18, color: AppColors.accentLight),
-            label: const Text('Imprimer le QR code', style: TextStyle(color: AppColors.accentLight)),
+            label: Text(_printing ? 'Impression en cours…' : 'Imprimer le QR code', style: const TextStyle(color: AppColors.accentLight)),
             style: OutlinedButton.styleFrom(
               side: const BorderSide(color: AppColors.borderAccent),
               padding: const EdgeInsets.symmetric(vertical: 13),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        // Imprimante utilisée + changement en un tap.
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: _printing ? null : () => _changerImprimante(),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(
+              children: [
+                Icon(
+                  imp == null ? Icons.print_disabled_rounded : (imp.type == PrinterType.bluetooth ? Icons.bluetooth_rounded : Icons.wifi_rounded),
+                  size: 15,
+                  color: imp == null ? AppColors.orange : AppColors.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    imp == null ? 'Aucune imprimante choisie' : 'Imprimante : ${imp.label}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 12, color: imp == null ? AppColors.orange : AppColors.textSecondary),
+                  ),
+                ),
+                Text(imp == null ? 'Choisir' : 'Changer',
+                    style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.accentLight)),
+              ],
             ),
           ),
         ),

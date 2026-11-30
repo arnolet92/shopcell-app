@@ -14,7 +14,7 @@ import '../core/theme.dart';
 /// Ici la feuille occupe délibérément une bonne partie de l'écran dès
 /// l'ouverture, et reste redimensionnable/défilante en secours.
 class PrintChoiceSheet extends StatelessWidget {
-  const PrintChoiceSheet({super.key, required this.hasTicket, required this.hasA4, this.scrollController});
+  const PrintChoiceSheet({super.key, required this.hasTicket, required this.hasA4, this.scrollController, this.ticketLabel});
 
   /// Une imprimante ticket est enregistrée dans les paramètres. L'option
   /// "Ticket thermique" reste proposée même si `hasTicket` est faux (au tap,
@@ -23,6 +23,9 @@ class PrintChoiceSheet extends StatelessWidget {
   final bool hasTicket;
   final bool hasA4;
   final ScrollController? scrollController;
+
+  /// Nom de l'imprimante ticket active, affiché sous le choix "Ticket".
+  final String? ticketLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +48,7 @@ class PrintChoiceSheet extends StatelessWidget {
             const SizedBox(height: 20),
             _PrintChoiceTile(
               icon: Icons.receipt_long_rounded,
-              label: hasTicket ? 'Ticket thermique' : 'Ticket thermique (imprimante non configurée)',
+              label: hasTicket ? 'Ticket thermique${ticketLabel != null ? ' · $ticketLabel' : ''}' : 'Ticket thermique (choisir une imprimante)',
               onTap: () => Navigator.of(context).pop('ticket'),
             ),
             if (hasA4) ...[
@@ -83,7 +86,7 @@ class PrintChoiceSheet extends StatelessWidget {
 /// réductible jusqu'à 35%) : une hauteur délibérément généreuse, pas
 /// seulement calée sur le contenu, pour que rien ne soit hors champ même sur
 /// un petit téléphone.
-Future<String?> showPrintChoiceSheet(BuildContext context, {required bool hasTicket, required bool hasA4}) {
+Future<String?> showPrintChoiceSheet(BuildContext context, {required bool hasTicket, required bool hasA4, String? ticketLabel}) {
   return showModalBottomSheet<String>(
     context: context,
     backgroundColor: AppColors.bgCard,
@@ -94,7 +97,8 @@ Future<String?> showPrintChoiceSheet(BuildContext context, {required bool hasTic
       minChildSize: 0.35,
       maxChildSize: 0.9,
       expand: false,
-      builder: (context, scrollController) => PrintChoiceSheet(hasTicket: hasTicket, hasA4: hasA4, scrollController: scrollController),
+      builder: (context, scrollController) =>
+          PrintChoiceSheet(hasTicket: hasTicket, hasA4: hasA4, scrollController: scrollController, ticketLabel: ticketLabel),
     ),
   );
 }
