@@ -8,6 +8,7 @@ import 'package:qr/qr.dart';
 import 'package:shopcell/models/printer_config.dart';
 import 'package:shopcell/models/produit_model.dart';
 import 'package:shopcell/models/receipt_line.dart';
+import 'package:shopcell/services/label_builder.dart';
 import 'package:shopcell/services/printer_service.dart';
 import 'package:shopcell/services/ticket_builder.dart';
 
@@ -238,6 +239,111 @@ void main() {
       ]);
       expect(r.every((x) => x.success), isTrue);
       expect(faux.maxEcrituresSimultanees, 1);
+    });
+  });
+
+  group('Étiquettes autocollantes', () {
+    final produit = ProduitModel.fromJson({
+      'id_produits': '4821',
+      'designation_produits': 'iPhone 15 Pro Max Titane Naturel très longue désignation',
+      'num_serie': 'F17FM3WZ0DXR',
+      'nom_marque': '256Go',
+      'nom_model': 'MU773',
+      'prix_unitaire': 4480000,
+    });
+    PrinterConfig etq(int l, int h, {LangageEtiquette langage = LangageEtiquette.tspl, int espace = 2}) => PrinterConfig(
+          type: PrinterType.bluetooth,
+          bluetoothMac: 'AA:AA:AA:AA:AA:01',
+          etiquette: true,
+          langage: langage,
+          largeurMm: l,
+          hauteurMm: h,
+          espaceMm: espace,
+        );
+
+    /// Vérifie que le QR dessiné dans la zone [x0,y0,cote] se relit.
+    void verifierQr(dynamic image, int x0, int y0, int cote) {
+      final qr = QrImage(QrCode.fromData(data: '4821', errorCorrectLevel: QrErrorCorrectLevel.M));
+      final n = qr.moduleCount;
+      final e = cote ~/ (n + 2);
+      final reel = (n + 2) * e;
+      final dx = x0 + (cote - reel) ~/ 2 + e;
+      final dy = y0 + (cote - reel) ~/ 2 + e;
+      for (var r = 0; r < n; r++) {
+        for (var c = 0; c < n; c++) {
+          final px = image.getPixel(dx + c * e + e ~/ 2, dy + r * e + e ~/ 2);
+          expect(px.r < 128, qr.isDark(r, c), reason: 'module $r,$c');
+        }
+      }
+    }
+
+    test('40 × 30 : QR à gauche, texte à droite, taille exacte', () {
+      final image = LabelBuilder.composer(ContenuEtiquette.depuisProduit(produit), etq(40, 30));
+      expect(image.width, 320);
+      expect(image.height, 240);
+      verifierQr(image, 12, 40, 160);
+      var noirsTexte = 0;
+      for (var y = 0; y < 240; y++) {
+        for (var x = 190; x < 320; x++) {
+          if (image.getPixel(x, y).r < 128) noirsTexte++;
+        }
+      }
+      expect(noirsTexte, greaterThan(200), reason: 'texte imprimé à droite du QR');
+    });
+
+    test('40 × 60 : QR en haut, texte en dessous', () {
+      final image = LabelBuilder.composer(ContenuEtiquette.depuisProduit(produit), etq(40, 60));
+      expect(image.width, 320);
+      expect(image.height, 480);
+      verifierQr(image, (320 - 278) ~/ 2, 12, 278.clamp(0, (480 * 0.58).floor()));
+    });
+
+    test('petits et grands formats : pas d\'erreur', () {
+      for (final (l, h) in [(30, 20), (50, 25), (58, 40), (100, 150), (15, 10)]) {
+        final image = LabelBuilder.composer(ContenuEtiquette.depuisProduit(produit), etq(l, h));
+        expect(image.width % 8, 0);
+        expect(image.height, h * 8);
+      }
+    });
+
+    test('TSPL : taille, espace, bitmap exact et nombre de copies', () {
+      final cfg = etq(40, 30, espace: 3);
+      final bytes = LabelBuilder.tspl(LabelBuilder.composer(ContenuEtiquette.depuisProduit(produit), cfg), cfg, copies: 3);
+      final texte = String.fromCharCodes(bytes.take(200));
+      expect(texte, startsWith('SIZE 40 mm,30 mm\r\nGAP 3 mm,0 mm\r\n'));
+      const entete = 'BITMAP 0,0,40,240,0,';
+      final debut = texte.indexOf(entete) + entete.length;
+      expect(debut, greaterThan(entete.length));
+      final fin = String.fromCharCodes(bytes.skip(debut + 40 * 240));
+      expect(fin, '\r\nPRINT 1,3\r\n');
+    });
+
+    test('ESC/POS étiquette : image puis saut d\'étiquette (GS FF) par copie', () async {
+      final cfg = etq(40, 30, langage: LangageEtiquette.escpos);
+      final bytes = await LabelBuilder.etiquetteArticle(produit, cfg, copies: 2);
+      var sauts = 0;
+      for (var i = 0; i + 1 < bytes.length; i++) {
+        if (bytes[i] == 0x1D && bytes[i + 1] == 0x0C) sauts++;
+      }
+      expect(sauts, 2);
+      expect(contient(bytes, [0x1D, 0x76, 0x30]), isTrue);
+    });
+
+    test("impression QR d'un article : étiquette si le papier est en autocollants", () async {
+      PrinterService.instance.reinitialiserPourTest(active: etq(50, 30));
+      final bytes = await TicketBuilder.buildArticleQrLabel(produit, copies: 2);
+      expect(String.fromCharCodes(bytes.take(16)), 'SIZE 50 mm,30 mm');
+      expect(String.fromCharCodes(bytes.skip(bytes.length - 13)), '\r\nPRINT 1,2\r\n');
+      PrinterService.instance.reinitialiserPourTest(active: null);
+    });
+
+    test('réglages étiquettes : aller-retour et valeurs par défaut', () {
+      final cfg = etq(58, 40, langage: LangageEtiquette.escpos).copyWith(retourner: true);
+      final relu = PrinterConfig.fromJson(cfg.toJson());
+      expect([relu.etiquette, relu.langage, relu.largeurMm, relu.hauteurMm, relu.espaceMm, relu.retourner],
+          [true, LangageEtiquette.escpos, 58, 40, 2, true]);
+      final ancien = PrinterConfig.fromJson({'type': 'bluetooth', 'bluetoothMac': 'AA:BB:CC:DD:EE:FF'});
+      expect([ancien.etiquette, ancien.largeurMm, ancien.hauteurMm, ancien.espaceMm], [false, 40, 30, 2]);
     });
   });
 }

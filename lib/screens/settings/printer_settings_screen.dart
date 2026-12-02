@@ -7,6 +7,7 @@ import '../../models/printer_config.dart';
 import '../../models/produit_model.dart';
 import '../../services/pdf_ticket_builder.dart';
 import '../../services/printer_service.dart';
+import '../../services/label_builder.dart';
 import '../../services/ticket_builder.dart';
 import '../../widgets/inline_field.dart';
 import '../../widgets/printer_picker_sheet.dart';
@@ -222,6 +223,28 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     );
   }
 
+  Future<void> _majActive(PrinterConfig cfg) async {
+    await PrinterService.instance.saveConfig(cfg);
+    await _charger();
+  }
+
+  /// Calibrage TSPL : l'imprimante mesure les étiquettes et l'espace.
+  Future<void> _calibrer(PrinterConfig cfg) async {
+    setState(() {
+      _test = true;
+      _message = null;
+    });
+    final result = await PrinterService.instance.printBytes(LabelBuilder.calibrage(cfg), imprimante: cfg);
+    if (!mounted) return;
+    setState(() => _test = false);
+    _info(
+      result.success
+          ? "Calibrage envoyé : l'imprimante fait défiler quelques étiquettes pour mesurer leur taille."
+          : (result.message ?? 'Échec du calibrage.'),
+      erreur: !result.success,
+    );
+  }
+
   Future<void> _changerPapier(bool papier80) async {
     final a = _active;
     if (a == null) return;
@@ -360,29 +383,48 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Text('Papier', style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary)),
-                        const SizedBox(width: 10),
-                        _ChoixPapier(papier80: active.paper80, onChanged: _changerPapier),
-                      ],
+                    Text('Type de papier', style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary)),
+                    const SizedBox(height: 6),
+                    _Segments(
+                      options: const ['Ticket continu', 'Étiquettes (autocollants)'],
+                      index: active.etiquette ? 1 : 0,
+                      onChanged: (i) => _majActive(active.copyWith(etiquette: i == 1)),
                     ),
+                    const SizedBox(height: 12),
+                    if (!active.etiquette)
+                      Row(
+                        children: [
+                          Text('Largeur', style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary)),
+                          const SizedBox(width: 10),
+                          _ChoixPapier(papier80: active.paper80, onChanged: _changerPapier),
+                        ],
+                      )
+                    else
+                      _ReglagesEtiquette(
+                        key: ValueKey('etq-${active.id}'),
+                        cfg: active,
+                        onChanged: _majActive,
+                        onCalibrer: active.langage == LangageEtiquette.tspl ? () => _calibrer(active) : null,
+                        occupe: _test,
+                      ),
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        Expanded(
-                          child: _Bouton(
-                            icon: Icons.receipt_long_rounded,
-                            label: 'Ticket de test',
-                            loading: _test,
-                            onPressed: () => _tester(active),
+                        if (!active.etiquette) ...[
+                          Expanded(
+                            child: _Bouton(
+                              icon: Icons.receipt_long_rounded,
+                              label: 'Ticket de test',
+                              loading: _test,
+                              onPressed: () => _tester(active),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
+                          const SizedBox(width: 10),
+                        ],
                         Expanded(
                           child: _Bouton(
                             icon: Icons.qr_code_2_rounded,
-                            label: 'QR de test',
+                            label: active.etiquette ? 'Étiquette de test' : 'QR de test',
                             loading: _test,
                             onPressed: () => _tester(active, qr: true),
                           ),
@@ -752,6 +794,248 @@ class _TypeChip extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Choix exclusif (ex. Ticket continu / Étiquettes).
+class _Segments extends StatelessWidget {
+  const _Segments({required this.options, required this.index, required this.onChanged});
+  final List<String> options;
+  final int index;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: AppColors.bgDeep, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.border)),
+      child: Row(
+        children: [
+          for (var i = 0; i < options.length; i++)
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(9),
+                onTap: () => onChanged(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+                  decoration: BoxDecoration(
+                    color: i == index ? AppColors.accentGlow : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: i == index ? AppColors.borderAccent : Colors.transparent),
+                  ),
+                  child: Text(
+                    options[i],
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                      color: i == index ? AppColors.accentLight : AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Réglages du papier en étiquettes : format (préréglages ou sur mesure),
+/// espace entre étiquettes, langage de l'imprimante, sens, aperçu en direct
+/// de la mise en page automatique et calibrage.
+class _ReglagesEtiquette extends StatefulWidget {
+  const _ReglagesEtiquette({super.key, required this.cfg, required this.onChanged, this.onCalibrer, this.occupe = false});
+  final PrinterConfig cfg;
+  final ValueChanged<PrinterConfig> onChanged;
+  final VoidCallback? onCalibrer;
+  final bool occupe;
+
+  @override
+  State<_ReglagesEtiquette> createState() => _ReglagesEtiquetteState();
+}
+
+class _ReglagesEtiquetteState extends State<_ReglagesEtiquette> {
+  static const formats = [(40, 30), (50, 30), (50, 25), (58, 40), (60, 40), (30, 20), (40, 60)];
+  late final _l = TextEditingController(text: '${widget.cfg.largeurMm}');
+  late final _h = TextEditingController(text: '${widget.cfg.hauteurMm}');
+  late final _e = TextEditingController(text: '${widget.cfg.espaceMm}');
+
+  @override
+  void didUpdateWidget(covariant _ReglagesEtiquette old) {
+    super.didUpdateWidget(old);
+    void maj(TextEditingController c, int v) {
+      if (int.tryParse(c.text) != v) c.text = '$v';
+    }
+
+    maj(_l, widget.cfg.largeurMm);
+    maj(_h, widget.cfg.hauteurMm);
+    maj(_e, widget.cfg.espaceMm);
+  }
+
+  @override
+  void dispose() {
+    _l.dispose();
+    _h.dispose();
+    _e.dispose();
+    super.dispose();
+  }
+
+  void _appliquerSaisie() {
+    final l = int.tryParse(_l.text.trim());
+    final h = int.tryParse(_h.text.trim());
+    final e = int.tryParse(_e.text.trim());
+    if (l == null || h == null || e == null) return;
+    final cfg = widget.cfg;
+    final n = cfg.copyWith(largeurMm: l.clamp(15, 110), hauteurMm: h.clamp(10, 150), espaceMm: e.clamp(0, 10));
+    if (n.largeurMm == cfg.largeurMm && n.hauteurMm == cfg.hauteurMm && n.espaceMm == cfg.espaceMm) return;
+    widget.onChanged(n);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cfg = widget.cfg;
+    final apercu = LabelBuilder.apercuPng(
+      ContenuEtiquette(qr: '4821', titre: 'iPhone 15 Pro Max', details: '256Go - MU773', serie: 'S/N F17FM3WZ0DXR', prix: '4 480 000 Ar'),
+      cfg,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text("Format de l'étiquette (largeur × hauteur, mm)", style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final (l, h) in formats)
+              _Puce(
+                label: '$l × $h',
+                actif: cfg.largeurMm == l && cfg.hauteurMm == h,
+                onTap: () => widget.onChanged(cfg.copyWith(largeurMm: l, hauteurMm: h)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(child: _ChampMm(label: 'Largeur', controller: _l, onDone: _appliquerSaisie)),
+            const SizedBox(width: 8),
+            Expanded(child: _ChampMm(label: 'Hauteur', controller: _h, onDone: _appliquerSaisie)),
+            const SizedBox(width: 8),
+            Expanded(child: _ChampMm(label: 'Espace', controller: _e, onDone: _appliquerSaisie)),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text("Langage de l'imprimante", style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary)),
+        const SizedBox(height: 6),
+        _Segments(
+          options: const ["TSPL (imprimante d'étiquettes)", 'ESC/POS (imprimante ticket)'],
+          index: cfg.langage == LangageEtiquette.tspl ? 0 : 1,
+          onChanged: (i) => widget.onChanged(cfg.copyWith(langage: i == 0 ? LangageEtiquette.tspl : LangageEtiquette.escpos)),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          cfg.langage == LangageEtiquette.tspl
+              ? "La plupart des imprimantes d'étiquettes Bluetooth (Xprinter XP-365B, TSC...) : l'imprimante se cale sur l'espace entre deux autocollants."
+              : "Imprimante ticket réglée en mode étiquette : avance au début de l'autocollant suivant après chaque étiquette.",
+          style: GoogleFonts.inter(fontSize: 10.5, color: AppColors.textMuted, height: 1.4),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text("Retourner l'étiquette (imprimée à l'envers)", style: GoogleFonts.inter(fontSize: 12.5, color: AppColors.textPrimary)),
+          value: cfg.retourner,
+          activeThumbColor: AppColors.accent,
+          onChanged: (v) => widget.onChanged(cfg.copyWith(retourner: v)),
+        ),
+        Text('Aperçu (mise en page automatique)', style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary)),
+        const SizedBox(height: 6),
+        Center(
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), boxShadow: [
+              BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 10, offset: const Offset(0, 4)),
+            ]),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260, maxHeight: 220),
+              child: Image.memory(apercu, filterQuality: FilterQuality.none, gaplessPlayback: true),
+            ),
+          ),
+        ),
+        if (widget.onCalibrer != null) ...[
+          const SizedBox(height: 10),
+          _Bouton(
+            icon: Icons.straighten_rounded,
+            label: 'Calibrer les étiquettes',
+            loading: widget.occupe,
+            discret: true,
+            onPressed: widget.onCalibrer,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _Puce extends StatelessWidget {
+  const _Puce({required this.label, required this.actif, required this.onTap});
+  final String label;
+  final bool actif;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: actif ? AppColors.accentGlow : Colors.transparent,
+          border: Border.all(color: actif ? AppColors.borderAccent : AppColors.border),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(label,
+            style: GoogleFonts.inter(
+                fontSize: 12, fontWeight: actif ? FontWeight.w700 : FontWeight.w500, color: actif ? AppColors.accentLight : AppColors.textSecondary)),
+      ),
+    );
+  }
+}
+
+class _ChampMm extends StatelessWidget {
+  const _ChampMm({required this.label, required this.controller, required this.onDone});
+  final String label;
+  final TextEditingController controller;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (f) {
+        if (!f) onDone();
+      },
+      child: TextField(
+        controller: controller,
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => onDone(),
+        style: GoogleFonts.inter(fontSize: 13, color: AppColors.textPrimary),
+        decoration: InputDecoration(
+          isDense: true,
+          labelText: label,
+          suffixText: 'mm',
+          labelStyle: GoogleFonts.inter(fontSize: 11.5, color: AppColors.textMuted),
+          suffixStyle: GoogleFonts.inter(fontSize: 11, color: AppColors.textMuted),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.border)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.borderAccent)),
         ),
       ),
     );

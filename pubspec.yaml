@@ -1,7 +1,7 @@
 name: shopcell
 description: "ShopCell — Gestion de boutique premium"
 publish_to: 'none'
-version: 1.28.5+76
+version: 1.28.6+77
 
 environment:
   sdk: ^3.12.1

@@ -9,6 +9,7 @@ import '../models/payment_split.dart';
 import '../models/printer_config.dart';
 import '../models/produit_model.dart';
 import '../models/receipt_line.dart';
+import 'label_builder.dart';
 import 'printer_service.dart';
 
 /// Texte de ticket en ASCII pur : les imprimantes thermiques n'ont pas
@@ -243,7 +244,20 @@ class TicketBuilder {
   /// Étiquette QR d'un article : le QR encode `id_produits`, le même
   /// principe que l'écran "Vente par scan QR" côté mobile. QR imprimé en
   /// image (voir [qrImage]), lisible par toutes les imprimantes ESC/POS.
-  static Future<List<int>> buildArticleQrLabel(ProduitModel produit) async {
+  ///
+  /// Papier en étiquettes autocollantes (Paramètres > Imprimantes) : mise
+  /// en page sur chaque autocollant, voir [LabelBuilder]. [copies] :
+  /// nombre d'étiquettes à imprimer.
+  static Future<List<int>> buildArticleQrLabel(ProduitModel produit, {int copies = 1}) async {
+    final cfg = await PrinterService.instance.config;
+    if (cfg != null && cfg.etiquette) {
+      return LabelBuilder.etiquetteArticle(produit, cfg, copies: copies);
+    }
+    final unique = await _etiquetteContinue(produit);
+    return [for (var i = 0; i < copies.clamp(1, 99); i++) ...unique];
+  }
+
+  static Future<List<int>> _etiquetteContinue(ProduitModel produit) async {
     final generator = await _generator();
     final papier80 = await _papier80();
     final bytes = <int>[...generator.reset()];

@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../../core/theme.dart';
 import '../../../models/printer_config.dart';
 import '../../../models/produit_model.dart';
+import '../../../services/label_builder.dart';
 import '../../../services/printer_service.dart';
 import '../../../services/ticket_builder.dart';
 import '../../../widgets/gradient_button.dart';
@@ -287,6 +288,7 @@ class _PrintQrSection extends StatefulWidget {
 class _PrintQrSectionState extends State<_PrintQrSection> {
   bool _printing = false;
   PrinterConfig? _imprimante;
+  int _copies = 1;
 
   @override
   void initState() {
@@ -314,7 +316,7 @@ class _PrintQrSectionState extends State<_PrintQrSection> {
     setState(() => _printing = true);
     PrintResult result;
     try {
-      final bytes = await TicketBuilder.buildArticleQrLabel(widget.produit);
+      final bytes = await TicketBuilder.buildArticleQrLabel(widget.produit, copies: _copies);
       result = await PrinterService.instance.printBytes(bytes);
     } catch (e) {
       result = PrintResult(success: false, message: "Préparation de l'étiquette impossible : $e");
@@ -323,7 +325,7 @@ class _PrintQrSectionState extends State<_PrintQrSection> {
     setState(() => _printing = false);
     if (result.success) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('QR envoyé à ${_imprimante?.label ?? "l'imprimante"}.')),
+        SnackBar(content: Text('${_copies > 1 ? '$_copies étiquettes envoyées' : 'QR envoyé'} à ${_imprimante?.label ?? "l'imprimante"}.')),
       );
       return;
     }
@@ -358,12 +360,53 @@ class _PrintQrSectionState extends State<_PrintQrSection> {
     final imp = _imprimante;
     return Column(
       children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-          child: QrImageView(data: widget.produit.idProduits, size: 140, backgroundColor: Colors.white),
+        // Papier en étiquettes : aperçu de l'autocollant tel qu'il sera
+        // imprimé (mise en page automatique) ; sinon le QR seul.
+        if (imp != null && imp.etiquette) ...[
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260, maxHeight: 200),
+              child: Image.memory(
+                LabelBuilder.apercuPng(ContenuEtiquette.depuisProduit(widget.produit), imp),
+                filterQuality: FilterQuality.none,
+                gaplessPlayback: true,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text('Étiquette ${imp.formatEtiquette}', style: GoogleFonts.inter(fontSize: 11, color: AppColors.textMuted)),
+        ] else
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+            child: QrImageView(data: widget.produit.idProduits, size: 140, backgroundColor: Colors.white),
+          ),
+        const SizedBox(height: 12),
+        // Nombre d'étiquettes.
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text("Nombre d'étiquettes", style: GoogleFonts.inter(fontSize: 12.5, color: AppColors.textSecondary)),
+            const SizedBox(width: 10),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: _printing || _copies <= 1 ? null : () => setState(() => _copies--),
+              icon: const Icon(Icons.remove_circle_outline_rounded, color: AppColors.accentLight),
+            ),
+            SizedBox(
+              width: 28,
+              child: Text('$_copies', textAlign: TextAlign.center, style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.textPrimary)),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: _printing || _copies >= 20 ? null : () => setState(() => _copies++),
+              icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.accentLight),
+            ),
+          ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 6),
         SizedBox(
           width: double.infinity,
           child: OutlinedButton.icon(
