@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:pdf/widgets.dart' as pw;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
@@ -34,8 +35,22 @@ class _PluginBluetooth implements BluetoothImpression {
   Future<bool> ecrire(List<int> bytes) => PrintBluetoothThermal.writeBytes(bytes);
   @override
   Future<bool> deconnecter() => PrintBluetoothThermal.disconnect;
+  /// Liste lue directement sur le canal du plugin : celui-ci découpe
+  /// "nom#adresse" sur le PREMIER "#", si bien qu'une imprimante dont le nom
+  /// contient "#" donnait une adresse fausse. On coupe sur le dernier "#".
   @override
-  Future<List<BluetoothInfo>> appairees() => PrintBluetoothThermal.pairedBluetooths;
+  Future<List<BluetoothInfo>> appairees() async {
+    if (!(Platform.isAndroid || Platform.isIOS)) return PrintBluetoothThermal.pairedBluetooths;
+    final brut = await const MethodChannel('groons.web.app/print').invokeMethod<List<dynamic>>('pairedbluetooths') ?? const [];
+    final liste = <BluetoothInfo>[];
+    for (final e in brut) {
+      final t = '$e';
+      final i = t.lastIndexOf('#');
+      if (i < 0) continue;
+      liste.add(BluetoothInfo(name: t.substring(0, i), macAdress: t.substring(i + 1).trim()));
+    }
+    return liste;
+  }
 }
 
 class PrintResult {

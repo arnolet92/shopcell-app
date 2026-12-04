@@ -246,7 +246,9 @@ class ProduitGroup {
   String get famille {
     final count = <String, int>{};
     for (final p in items) {
-      final f = (p.nomSousType ?? '').trim();
+      // Espaces multiples ramenés à un seul : "iPhone Series  15" et
+      // "iPhone Series 15" sont la même famille.
+      final f = (p.nomSousType ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
       final k = f.isEmpty ? ProduitFamille.sansFamille : f;
       count[k] = (count[k] ?? 0) + 1;
     }
@@ -367,8 +369,43 @@ class ProduitFamille {
     list.sort((a, b) {
       if (a.nom == sansFamille) return 1;
       if (b.nom == sansFamille) return -1;
-      return _nomNu(a.nom).toLowerCase().compareTo(_nomNu(b.nom).toLowerCase());
+      return comparerNoms(a.nom, b.nom);
     });
     return list;
+  }
+
+  static const _accents = {
+    'à': 'a', 'â': 'a', 'ä': 'a', 'á': 'a', 'ã': 'a', 'å': 'a', 'ç': 'c', 'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+    'î': 'i', 'ï': 'i', 'í': 'i', 'ì': 'i', 'ô': 'o', 'ö': 'o', 'ó': 'o', 'ò': 'o', 'õ': 'o', 'ù': 'u', 'û': 'u',
+    'ü': 'u', 'ú': 'u', 'ÿ': 'y', 'ñ': 'n', 'œ': 'oe', 'æ': 'ae',
+  };
+
+  /// Clé de tri : sans symbole de tête (logo Apple), minuscules, sans
+  /// accents, espaces multiples ramenés à un seul.
+  static String cleTri(String nom) {
+    final base = _nomNu(nom).trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final buf = StringBuffer();
+    for (final r in base.runes) {
+      final ch = String.fromCharCode(r);
+      buf.write(_accents[ch] ?? ch);
+    }
+    return buf.toString();
+  }
+
+  /// Ordre alphabétique "naturel" : les nombres sont comparés comme des
+  /// nombres ("Series 7" avant "Series 11"), accents, casse et espaces
+  /// multiples ignorés.
+  static int comparerNoms(String a, String b) {
+    final re = RegExp(r'\d+|\D+');
+    final ta = re.allMatches(cleTri(a)).map((m) => m.group(0)!).toList();
+    final tb = re.allMatches(cleTri(b)).map((m) => m.group(0)!).toList();
+    for (var i = 0; i < ta.length && i < tb.length; i++) {
+      final na = int.tryParse(ta[i]);
+      final nb = int.tryParse(tb[i]);
+      final c = (na != null && nb != null) ? na.compareTo(nb) : ta[i].compareTo(tb[i]);
+      if (c != 0) return c;
+    }
+    final c = ta.length.compareTo(tb.length);
+    return c != 0 ? c : a.compareTo(b);
   }
 }

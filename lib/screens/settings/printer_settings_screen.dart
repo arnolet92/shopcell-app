@@ -171,7 +171,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   Future<void> _ajouterMacManuelle() async {
     final mac = PrinterConfig.normaliserMac(_macController.text);
     if (mac == null) {
-      _info('Adresse MAC invalide. Format attendu : 00:11:22:33:44:55 (12 caractères hexadécimaux).', erreur: true);
+      _info('Adresse invalide. Format attendu : 00:11:22:33:44:55 (Android) ou identifiant de type 8C3B2A10-1234-5678-9ABC-DEF012345678 (iPhone).', erreur: true);
       return;
     }
     await _ajouter(PrinterConfig(type: PrinterType.bluetooth, bluetoothMac: mac, bluetoothName: 'Imprimante $mac', paper80: _papier80Ajout));
@@ -529,7 +529,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                   iconColor: AppColors.textSecondary,
                   collapsedIconColor: AppColors.textMuted,
                   children: [
-                    InlineField(label: 'Adresse MAC (00:11:22:33:44:55)', controller: _macController, prefixIcon: Icons.bluetooth_rounded),
+                    InlineField(label: 'Adresse Bluetooth (MAC ou identifiant iPhone)', controller: _macController, prefixIcon: Icons.bluetooth_rounded),
                     const SizedBox(height: 4),
                     Text("Visible dans Réglages > Bluetooth (roue dentée à côté de l'imprimante appairée).",
                         style: GoogleFonts.inter(fontSize: 10.5, color: AppColors.textMuted)),

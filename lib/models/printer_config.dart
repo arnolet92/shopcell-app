@@ -148,10 +148,18 @@ class PrinterConfig {
     }
   }
 
-  /// Adresse MAC Bluetooth normalisée (majuscules, séparateur ":"), ou null
-  /// si le format est invalide (12 chiffres hexadécimaux).
+  /// Adresse Bluetooth normalisée, ou null si le format est invalide :
+  ///  - Android : adresse MAC, 12 chiffres hexadécimaux -> "AA:BB:CC:DD:EE:FF" ;
+  ///  - iPhone : iOS ne donne pas l'adresse MAC mais un identifiant UUID
+  ///    (8-4-4-4-12 hexadécimaux, ex. "8C3B2A10-...") -> gardé tel quel en
+  ///    majuscules (c'est lui que le plugin utilise pour se connecter).
+  ///    Avant, ce format était refusé : « Adresse Bluetooth invalide : 8C... ».
   static String? normaliserMac(String saisie) {
-    final hex = saisie.toUpperCase().replaceAll(RegExp(r'[^0-9A-F]'), '');
+    final brut = saisie.trim().toUpperCase();
+    if (RegExp(r'^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$').hasMatch(brut)) {
+      return brut;
+    }
+    final hex = brut.replaceAll(RegExp(r'[^0-9A-F]'), '');
     if (hex.length != 12) return null;
     final parts = <String>[];
     for (var i = 0; i < 12; i += 2) {
